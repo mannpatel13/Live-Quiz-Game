@@ -76,7 +76,7 @@ npm run dev
 4. Click **Host Live Game** to generate a unique 6-digit Game PIN.
 5. Share the Game PIN (or copy the `?pin=...` invite link) with players.
 6. Watch players appear in the lobby, then click **Start Quiz Now**.
-7. Questions advance automatically in sequence after each question's timer expires and results display, ending automatically with final rankings and **Total Quiz Time** after the last question.
+7. Questions advance immediately when all connected players answer (or when the `15s` timer expires) with no timer in between questions. Final rankings, scores, and **Total Quiz Time** are shown at the end after the last question.
 
 ---
 
@@ -86,8 +86,8 @@ npm run dev
 2. Enter the 6-digit **Game PIN** and your **Display Name**, then click **Join Game**.
 3. Wait in the lobby until the host starts the quiz.
 4. Tap one of the four answer options (**A, B, C, D**) before the timer reaches `0`.
-5. Wait for the question timer to expire to see whether your answer was correct, your speed-bonus points, and the updated leaderboard.
-6. If you accidentally refresh the page, **QuizShield** will automatically restore your session and score!
+5. Once everyone answers (or the timer expires), the next question starts immediately — your score, rank, and final leaderboard are revealed at the end of the quiz.
+6. If you accidentally refresh the page, **QuizShield** will automatically restore your session and progress!
 
 ---
 
@@ -97,7 +97,7 @@ SQLite (`database/quiz.db`) is initialized automatically from `database/schema.s
 
 - `quizzes` — Quiz metadata (`id`, `title`, `description`, timestamps).
 - `questions` — Multiple-choice questions linked to a quiz (`question_text`, `option_a`..`option_d`, `correct_option`, `duration_seconds`, `order_index`).
-- `game_sessions` — Live hosted game instances (`quiz_id`, unique `pin`, `host_token`, `status`, `current_question_index`, `question_started_at`, `question_deadline`).
+- `game_sessions` — Live hosted game instances (`quiz_id`, unique `pin`, `host_token`, `status`, `current_question_index`, `question_started_at`, `question_deadline`, `started_at_ms`, `ended_at_ms`).
 - `game_players` — Players per session (`session_id`, `player_uid`, `display_name`, `score`, `connected`, `last_seen_at`), enforced with `UNIQUE(session_id, player_uid)` and `UNIQUE(session_id, display_name)`.
 - `answers` — Submitted answers (`session_id`, `question_id`, `player_id`, `selected_option`, `is_correct`, `points_awarded`, `response_time_ms`, `submitted_at`), enforced with `UNIQUE(session_id, question_id, player_id)` to prevent duplicate submissions at the database layer.
 
@@ -105,22 +105,19 @@ SQLite (`database/quiz.db`) is initialized automatically from `database/schema.s
 
 ## Socket.IO Event Flow
 
-1. **Lobby & Joining:** `player_join` -> server validates PIN, session state, and unique name -> emits `player_joined` and updated `leaderboard` to `session:<pin>`.
-2. **Start & Questions:** `host_start_quiz` / `host_next_question` -> server sets authoritative `question_started_at` and `question_deadline` -> broadcasts `question_started` (without `correctOption`).
-3. **Answer Submission:** `submit_answer` -> server checks `status === 'question_open'`, `submittedAt <= question_deadline`, and no duplicate answer -> calculates score and emits `answer_progress` to host.
-4. **Question Closure:** Server timer expires (or host calls `host_close_question`) -> broadcasts `question_ended` with `correctOption`, `optionCounts`, `playerResults`, and `leaderboard`.
-5. **QuizShield Reconnection:** `player_reconnect` -> server verifies `(session_id, player_uid)` -> marks `connected = 1`, notifies room via `player_status_changed`, and returns full active state + remaining deadline.
-6. **Completion:** `host_end_quiz` (or advancing past last question) -> broadcasts `quiz_finished` with final rankings.
+1. **Lobby & Joining:** `player_join` -> server validates PIN, session state, and unique name -> emits `player_joined` and roster to `session:<pin>`.
+2. **Start & Questions:** `host_start_quiz` -> server sets authoritative `question_started_at` and `question_deadline` -> broadcasts `question_started` (without `correctOption`).
+3. **Answer Submission & Immediate Advance:** `submit_answer` -> server checks `status === 'question_open'`, `submittedAt <= question_deadline`, and no duplicate answer -> stores flat score and emits `answer_progress` to host. As soon as all connected players answer (or the `15s` timer expires), the server immediately broadcasts the next `question_started` (or `quiz_finished` after the final question).
+4. **QuizShield Reconnection:** `player_reconnect` -> server verifies `(session_id, player_uid)` -> marks `connected = 1`, notifies room via `player_status_changed`, and returns full active state + remaining deadline.
+5. **Completion:** After the last question (or `host_end_quiz`), server broadcasts `quiz_finished` with final rankings, scores, and `totalDurationMs`.
 
 ---
 
 ## Scoring Formula
 
-All scores are calculated strictly on the backend using server timestamps:
+All scores are calculated strictly on the backend (flat accuracy-based scoring, no speed bonus):
 
-$$\text{Score} = 100 + \left\lfloor \frac{\text{remainingTime}}{\text{totalQuestionTime}} \times 100 \right\rfloor$$
-
-- **Correct answer:** `100` base points + up to `100` speed bonus points (**maximum 200 points** per question).
+- **Correct answer:** `100` points.
 - **Incorrect answer:** `0` points.
 - **Late answer (after server deadline):** Rejected (`0` points).
 - **Duplicate answer:** Rejected at both application and SQLite `UNIQUE` constraint levels.

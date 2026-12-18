@@ -208,8 +208,8 @@ async function run() {
   assert.equal('correctOption' in bobQ1, false);
   console.log('   PASS: Q1 received in real time with no answer leak');
 
-  console.log('7. Testing speed-based scoring & duplicate answer rejection...');
-  // Alice answers quickly (200ms)
+  console.log('7. Testing immediate Q1->Q2 advance when all connected players answer & duplicate rejection...');
+  // Alice answers quickly (200ms) -> Q1 stays open because Bob has not answered yet
   await sleep(200);
   const aliceAns1 = await emitAck(aliceSocket, 'submit_answer', {
     pin: session.pin,
@@ -230,8 +230,9 @@ async function run() {
   assert.equal(aliceDup.ok, false);
   assert.equal(aliceDup.accepted, false);
 
-  // Bob answers slower (1600ms later)
-  await sleep(1600);
+  // Bob answers slower (800ms later) -> all connected players have answered -> Q2 starts immediately with NO intermission timer!
+  await sleep(800);
+  const aliceQ2Promise = waitForEvent(aliceSocket, 'question_started', 3000);
   const bobAns1 = await emitAck(bobSocket, 'submit_answer', {
     pin: session.pin,
     questionId: q1.id,
@@ -240,31 +241,11 @@ async function run() {
   });
   assert.equal(bobAns1.ok, true);
 
-  const q1EndPromise = waitForEvent(aliceSocket, 'question_ended');
-  await emitAck(hostSocket, 'host_close_question', {
-    pin: session.pin,
-    hostToken: session.hostToken,
-  });
-  const q1End = await q1EndPromise;
-  assert.equal(q1End.correctOption, 1);
-
-  const aliceAfterQ1 = q1End.leaderboard.find((p) => p.playerUid === aliceUid);
-  const bobAfterQ1 = q1End.leaderboard.find((p) => p.playerUid === bobUid);
-  assert.ok(aliceAfterQ1.score > 100 && aliceAfterQ1.score <= 200);
-  assert.ok(bobAfterQ1.score >= 100 && bobAfterQ1.score <= 200);
-  assert.ok(
-    aliceAfterQ1.score > bobAfterQ1.score,
-    `Expected faster Alice (${aliceAfterQ1.score}) > slower Bob (${bobAfterQ1.score})`
-  );
-  console.log(
-    `   PASS: Speed scoring & duplicate rejection verified (Alice: ${aliceAfterQ1.score}, Bob: ${bobAfterQ1.score})`
-  );
-
-  console.log('8. Verifying automatic Q1->Q2 progression, QuizShield reconnection, wrong answer, & late answer...');
-  const aliceQ2 = await waitForEvent(aliceSocket, 'question_started', 6000);
+  const aliceQ2 = await aliceQ2Promise;
   assert.equal(aliceQ2.id, q2.id);
-  console.log('   PASS: Q2 started automatically in sequence without host clicking Next');
+  console.log('   PASS: Immediate Q1->Q2 transition (no timer in between) & duplicate rejection verified');
 
+  console.log('8. Testing QuizShield reconnection, flat 100-pt scoring, wrong answer, & late rejection...');
   // Disconnect Alice and reconnect with a brand new socket using QuizShield
   aliceSocket.disconnect();
   await sleep(300);
@@ -276,12 +257,12 @@ async function run() {
     playerUid: aliceUid,
   });
   assert.equal(reconnectResp.ok, true);
-  assert.equal(reconnectResp.state.player.score, aliceAfterQ1.score);
+  assert.equal(reconnectResp.state.player.score, 100, 'Flat 100 pts per correct answer regardless of speed');
   assert.equal(reconnectResp.state.currentQuestion.id, q2.id);
   assert.ok(reconnectResp.state.currentQuestion.deadline > Date.now());
-  console.log('   PASS: QuizShield retained score & restored active question + server deadline');
+  console.log('   PASS: QuizShield retained flat 100-pt score & restored active Q2 + server deadline');
 
-  // Bob submits wrong answer
+  // Bob submits wrong answer on Q2 (Alice does not answer Q2, so Q2 expires naturally at 5s)
   const bobWrong = await emitAck(bobSocket, 'submit_answer', {
     pin: session.pin,
     questionId: q2.id,
@@ -290,13 +271,17 @@ async function run() {
   });
   assert.equal(bobWrong.ok, true);
 
-  // Wait for Q2 server deadline to expire naturally (5s)
-  const q2End = await waitForEvent(aliceReconnectedSocket, 'question_ended', 8000);
-  assert.equal(q2End.correctOption, 2);
-  const bobAfterQ2 = q2End.leaderboard.find((p) => p.playerUid === bobUid);
-  assert.equal(bobAfterQ2.score, bobAfterQ1.score, 'Wrong answer must award 0 points');
+  console.log('9. Verifying automatic completion at end of Q2, flat scores, late rejection, & total quiz time...');
+  const finished = await waitForEvent(aliceReconnectedSocket, 'quiz_finished', 8000);
+  assert.equal(finished.status, 'finished');
+  assert.ok(finished.totalDurationMs > 0, 'Expected totalDurationMs > 0');
 
-  // Late answer after expiration must be rejected
+  const aliceFinal = finished.leaderboard.find((p) => p.playerUid === aliceUid);
+  const bobFinal = finished.leaderboard.find((p) => p.playerUid === bobUid);
+  assert.equal(aliceFinal.score, 100, 'Alice should have flat 100 points (no speed bonus)');
+  assert.equal(bobFinal.score, 100, 'Bob should have flat 100 points (no speed bonus, Q2 wrong = 0)');
+
+  // Late answer after quiz finished must be rejected
   const lateResp = await emitAck(aliceReconnectedSocket, 'submit_answer', {
     pin: session.pin,
     questionId: q2.id,
@@ -305,14 +290,9 @@ async function run() {
   });
   assert.equal(lateResp.ok, false);
   assert.equal(lateResp.accepted, false);
-  console.log('   PASS: Natural timer expiration, wrong=0 pts, and late answer rejection verified');
-
-  console.log('9. Verifying automatic quiz completion & total quiz duration timer...');
-  const finished = await waitForEvent(aliceReconnectedSocket, 'quiz_finished', 6000);
-  assert.equal(finished.status, 'finished');
-  assert.equal(finished.leaderboard[0].playerUid, aliceUid);
-  assert.ok(finished.totalDurationMs > 0, 'Expected totalDurationMs > 0');
-  console.log(`   PASS: Auto-completion & total quiz duration verified (${finished.totalDurationMs}ms)`);
+  console.log(
+    `   PASS: Final results at end verified (Alice: ${aliceFinal.score}, Bob: ${bobFinal.score}, totalTime: ${finished.totalDurationMs}ms)`
+  );
 
   // Clean up sockets and test quiz
   hostSocket.disconnect();

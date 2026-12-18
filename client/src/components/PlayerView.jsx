@@ -553,15 +553,28 @@ export default function PlayerView({ initialPin = '', addToast }) {
 
       <div className="flex items-center gap-2.5">
         <ConnectionBadge />
-        <div className="rounded-xl bg-[#F7F8FC] border border-slate-200 px-3 py-1.5 text-right">
-          <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Score
-          </span>
-          <span className="font-display font-extrabold text-sm text-[#7357E8]">
-            {player.score.toLocaleString()}
-            {player.rank ? ` (#${player.rank})` : ''}
-          </span>
-        </div>
+        {session.status === 'finished' ? (
+          <div className="rounded-xl bg-[#F7F8FC] border border-slate-200 px-3 py-1.5 text-right">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Final Score
+            </span>
+            <span className="font-display font-extrabold text-sm text-[#7357E8]">
+              {player.score.toLocaleString()}
+              {player.rank ? ` (#${player.rank})` : ''}
+            </span>
+          </div>
+        ) : (
+          <div className="rounded-xl bg-[#F7F8FC] border border-slate-200 px-3 py-1.5 text-right">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Progress
+            </span>
+            <span className="font-display font-extrabold text-sm text-[#7357E8]">
+              {currentQuestion
+                ? `Q${currentQuestion.index + 1}/${currentQuestion.totalQuestions}`
+                : 'Lobby'}
+            </span>
+          </div>
+        )}
         <button
           type="button"
           onClick={handleLeaveGame}
@@ -647,9 +660,7 @@ export default function PlayerView({ initialPin = '', addToast }) {
                 Question {currentQuestion.index + 1} of {currentQuestion.totalQuestions}
               </span>
               <p className="text-xs text-slate-400 font-medium mt-1.5">
-                {isOpen
-                  ? 'Tap fast for up to 200 points!'
-                  : 'Question closed — check your result below'}
+                100 points per correct answer • Results shown at the end
               </p>
             </div>
 
@@ -791,32 +802,6 @@ export default function PlayerView({ initialPin = '', addToast }) {
             })}
           </div>
         </div>
-
-        {/* Next question indicator + Updated Leaderboard shown after question closes */}
-        {isClosed && (
-          <div className="space-y-4 animate-pop">
-            <div className="rounded-2xl bg-gradient-to-r from-[#7357E8]/10 to-[#3985F7]/10 border border-[#7357E8]/25 px-4 py-3.5 flex items-center justify-center gap-2.5 text-sm font-bold text-[#0F172A]">
-              <Loader2 className="w-4 h-4 animate-spin text-[#7357E8] shrink-0" />
-              {currentQuestion.index + 1 < currentQuestion.totalQuestions ? (
-                <span>
-                  Question {currentQuestion.index + 2} of {currentQuestion.totalQuestions}{' '}
-                  starting automatically...
-                </span>
-              ) : (
-                <span>
-                  All questions answered — loading Final Rankings...
-                </span>
-              )}
-            </div>
-
-            <LeaderboardPanel
-              leaderboard={leaderboard}
-              highlightPlayerUid={player.playerUid}
-              title={`Standings After Question ${currentQuestion.index + 1} of ${currentQuestion.totalQuestions}`}
-              compact={true}
-            />
-          </div>
-        )}
       </div>
     );
   }

@@ -125,23 +125,15 @@ export function getQuestionAnswerStats(sessionId, questionId) {
   };
 }
 
-export const AUTO_ADVANCE_DELAY_MS = 3000;
-const autoAdvanceTimers = new Map(); // sessionId -> Timeout
-
 export function clearSessionTimer(sessionId) {
   const timer = activeTimers.get(sessionId);
   if (timer) {
     clearTimeout(timer);
     activeTimers.delete(sessionId);
   }
-  const advTimer = autoAdvanceTimers.get(sessionId);
-  if (advTimer) {
-    clearTimeout(advTimer);
-    autoAdvanceTimers.delete(sessionId);
-  }
 }
 
-export function closeQuestion(io, sessionId, { autoAdvance = true } = {}) {
+export function advanceAfterQuestion(io, sessionId) {
   clearSessionTimer(sessionId);
 
   const session = db
@@ -151,60 +143,17 @@ export function closeQuestion(io, sessionId, { autoAdvance = true } = {}) {
     return null;
   }
 
-  db.prepare(
-    "UPDATE game_sessions SET status = 'question_closed' WHERE id = ?"
-  ).run(sessionId);
-
   const questions = getQuizQuestions(session.quiz_id);
-  const currentQ = questions[session.current_question_index];
-  if (!currentQ) return null;
+  const nextIndex = session.current_question_index + 1;
 
-  const stats = getQuestionAnswerStats(sessionId, currentQ.id);
-  const leaderboard = getLeaderboard(sessionId);
-  const isLastQuestion = session.current_question_index >= questions.length - 1;
-  const now = Date.now();
-  const nextQuestionAt = autoAdvance ? now + AUTO_ADVANCE_DELAY_MS : null;
-
-  const payload = {
-    pin: session.pin,
-    questionId: currentQ.id,
-    questionIndex: session.current_question_index,
-    totalQuestions: questions.length,
-    correctOption: currentQ.correct_option,
-    optionCounts: stats.optionCounts,
-    totalAnswered: stats.totalAnswered,
-    playerResults: stats.playerResults,
-    leaderboard,
-    isLastQuestion,
-    autoAdvanceMs: autoAdvance ? AUTO_ADVANCE_DELAY_MS : 0,
-    nextQuestionAt,
-    serverTime: now,
-  };
-
-  io.to(`session:${session.pin}`).emit('question_ended', payload);
-  io.to(`session:${session.pin}`).emit('leaderboard_updated', {
-    leaderboard,
-    serverTime: now,
-  });
-
-  if (autoAdvance) {
-    const nextIndex = session.current_question_index + 1;
-    const advTimer = setTimeout(() => {
-      autoAdvanceTimers.delete(sessionId);
-      const latest = db
-        .prepare('SELECT * FROM game_sessions WHERE id = ?')
-        .get(sessionId);
-      if (!latest || latest.status !== 'question_closed') return;
-      if (nextIndex >= questions.length) {
-        finishQuizSession(io, sessionId);
-      } else {
-        startQuestionAtIndex(io, sessionId, nextIndex);
-      }
-    }, AUTO_ADVANCE_DELAY_MS);
-    autoAdvanceTimers.set(sessionId, advTimer);
+  if (nextIndex >= questions.length) {
+    return finishQuizSession(io, sessionId);
   }
+  return startQuestionAtIndex(io, sessionId, nextIndex);
+}
 
-  return payload;
+export function closeQuestion(io, sessionId) {
+  return advanceAfterQuestion(io, sessionId);
 }
 
 export function startQuestionAtIndex(io, sessionId, questionIndex) {
@@ -238,9 +187,9 @@ export function startQuestionAtIndex(io, sessionId, questionIndex) {
      WHERE id = ?`
   ).run(questionIndex, now, deadline, now, sessionId);
 
-  // Schedule authoritative server-side expiration
+  // Schedule authoritative server-side expiration -> advances straight to next question or finish
   const timer = setTimeout(() => {
-    closeQuestion(io, sessionId, { autoAdvance: true });
+    advanceAfterQuestion(io, sessionId);
   }, durationMs);
   activeTimers.set(sessionId, timer);
 
@@ -259,7 +208,7 @@ export function startQuestionAtIndex(io, sessionId, questionIndex) {
     totalPlayers: getLeaderboard(sessionId).length,
   });
 
-  // Also send host-only metadata (so host can see answer count & optionally correct answer preview on host view)
+  // Also send host-only metadata
   io.to(`host:${session.pin}`).emit('host_question_meta', {
     questionId: question.id,
     correctOption: question.correct_option,
@@ -320,11 +269,11 @@ export function recoverActiveSessionTimers(io) {
   const now = Date.now();
   for (const session of openSessions) {
     if (!session.question_deadline || session.question_deadline <= now) {
-      closeQuestion(io, session.id);
+      advanceAfterQuestion(io, session.id);
     } else {
       const remainingMs = session.question_deadline - now;
       const timer = setTimeout(() => {
-        closeQuestion(io, session.id);
+        advanceAfterQuestion(io, session.id);
       }, remainingMs);
       activeTimers.set(session.id, timer);
     }
@@ -332,15 +281,9 @@ export function recoverActiveSessionTimers(io) {
 }
 
 /**
- * Calculate score strictly on backend using the exact required formula:
- * Score = 100 + floor((remainingTime / totalQuestionTime) * 100)
- * Incorrect = 0, Max = 200.
+ * Flat accuracy-based scoring (no speed bonus):
+ * Correct = 100 points, Incorrect = 0 points.
  */
-export function calculateScore({ isCorrect, submittedAt, questionStartedAt, questionDeadline, durationSeconds }) {
-  if (!isCorrect) return 0;
-  const totalQuestionTime = durationSeconds * 1000;
-  if (totalQuestionTime <= 0) return 100;
-  const remainingTime = Math.max(0, Math.min(totalQuestionTime, questionDeadline - submittedAt));
-  const speedBonus = Math.floor((remainingTime / totalQuestionTime) * 100);
-  return Math.min(200, 100 + speedBonus);
+export function calculateScore({ isCorrect }) {
+  return isCorrect ? 100 : 0;
 }

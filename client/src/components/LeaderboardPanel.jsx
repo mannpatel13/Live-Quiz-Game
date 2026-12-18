@@ -4,6 +4,7 @@ export default function LeaderboardPanel({
   leaderboard = [],
   highlightPlayerUid = null,
   showConnectionStatus = false,
+  hideScores = false,
   title = 'Live Leaderboard',
   compact = false,
 }) {
@@ -29,10 +30,11 @@ export default function LeaderboardPanel({
         </div>
       ) : (
         <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
-          {leaderboard.map((player) => {
+          {leaderboard.map((player, idx) => {
             const isMe = highlightPlayerUid && player.playerUid === highlightPlayerUid;
-            const rankBadge =
-              player.rank === 1
+            const rankBadge = hideScores
+              ? 'bg-slate-100 text-slate-600'
+              : player.rank === 1
                 ? 'bg-[#F2A33A] text-white'
                 : player.rank === 2
                   ? 'bg-slate-400 text-white'
@@ -55,7 +57,7 @@ export default function LeaderboardPanel({
                   <span
                     className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold shrink-0 ${rankBadge}`}
                   >
-                    {player.rank}
+                    {hideScores ? idx + 1 : player.rank}
                   </span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -84,14 +86,16 @@ export default function LeaderboardPanel({
                   </div>
                 </div>
 
-                <div className="text-right shrink-0">
-                  <span className="font-display font-extrabold text-base text-[#0F172A]">
-                    {player.score.toLocaleString()}
-                  </span>
-                  <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                    pts
-                  </span>
-                </div>
+                {!hideScores && (
+                  <div className="text-right shrink-0">
+                    <span className="font-display font-extrabold text-base text-[#0F172A]">
+                      {player.score.toLocaleString()}
+                    </span>
+                    <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      pts
+                    </span>
+                  </div>
+                )}
               </div>
             );
           })}

@@ -929,24 +929,16 @@ export default function HostDashboard({ addToast }) {
                       {liveSession.status === 'question_open' && (
                         <>
                           <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#7357E8]/10 text-[#7357E8] px-3.5 py-2 text-xs font-bold">
-                            <Clock className="w-3.5 h-3.5" /> Auto-advances in sequence
+                            <Clock className="w-3.5 h-3.5" /> Advances immediately when answered
                           </span>
                           <button
                             type="button"
                             onClick={handleCloseQuestion}
                             className="inline-flex items-center gap-2 rounded-xl bg-[#F2A33A] hover:bg-[#e0932b] text-white font-bold px-4 py-2.5 text-sm shadow-sm transition-colors cursor-pointer"
                           >
-                            <StopCircle className="w-4 h-4" /> Close Now
+                            <StopCircle className="w-4 h-4" /> Skip Question
                           </button>
                         </>
-                      )}
-                      {liveSession.status === 'question_closed' && (
-                        <div className="inline-flex items-center gap-2 rounded-xl bg-[#7357E8]/10 text-[#7357E8] px-4 py-2.5 text-sm font-bold">
-                          <Clock className="w-4 h-4 animate-pulse" />
-                          {isLastQuestion
-                            ? 'Calculating Final Rankings...'
-                            : `Starting Question ${currentQuestion.index + 2} of ${currentQuestion.totalQuestions} automatically...`}
-                        </div>
                       )}
                     </div>
                   </div>
@@ -1024,7 +1016,7 @@ export default function HostDashboard({ addToast }) {
             )}
           </div>
 
-          {/* Right Panel: Connection Monitor & Live Leaderboard */}
+          {/* Right Panel: Connection Monitor & Final Leaderboard */}
           <div className="lg:col-span-4 space-y-5">
             <div className="rounded-2xl bg-white border border-slate-200/80 shadow-sm p-4 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
@@ -1048,7 +1040,12 @@ export default function HostDashboard({ addToast }) {
             <LeaderboardPanel
               leaderboard={leaderboard}
               showConnectionStatus={true}
-              title="Live Leaderboard & Status"
+              hideScores={liveSession.status !== 'finished'}
+              title={
+                liveSession.status === 'finished'
+                  ? 'Final Leaderboard & Status'
+                  : 'Player Connections'
+              }
             />
           </div>
         </div>

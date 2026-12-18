@@ -62,7 +62,7 @@ function seedSampleQuiz() {
   const seedTx = db.transaction(() => {
     const info = insertQuiz.run(
       'Tech & Speed Trivia Showdown',
-      'A fast-paced demo quiz covering web tech, science, and general knowledge. Answer fast for up to 200 points per question!'
+      'A fast-paced demo quiz covering web tech, science, and general knowledge. Each correct answer earns 100 points!'
     );
     const quizId = info.lastInsertRowid;
 
@@ -74,9 +74,9 @@ function seedSampleQuiz() {
         duration: 15,
       },
       {
-        text: 'What is the maximum score a player can earn on a single question in this Live Quiz Game?',
-        options: ['100 points', '150 points', '200 points', '250 points'],
-        correct: 2,
+        text: 'Which language runs natively inside modern web browsers for building interactive UI?',
+        options: ['Python', 'JavaScript', 'C++', 'Rust'],
+        correct: 1,
         duration: 15,
       },
       {

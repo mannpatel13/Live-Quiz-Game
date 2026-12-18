@@ -6,8 +6,8 @@ import db from './db.js';
 import { verifyHostToken } from './auth.js';
 import apiRoutes from './routes.js';
 import {
+  advanceAfterQuestion,
   calculateScore,
-  closeQuestion,
   finishQuizSession,
   getLeaderboard,
   getQuestionAnswerStats,
@@ -266,10 +266,10 @@ io.on('connection', (socket) => {
         return callback({ ok: false, error: 'No active question is currently open.' });
       }
 
-      closeQuestion(io, session.id);
+      advanceAfterQuestion(io, session.id);
       return callback({ ok: true });
     } catch {
-      return callback({ ok: false, error: 'Could not close question.' });
+      return callback({ ok: false, error: 'Could not advance question.' });
     }
   });
 
@@ -285,10 +285,6 @@ io.on('connection', (socket) => {
       }
       if (session.status === 'finished') {
         return callback({ ok: false, error: 'Quiz is already finished.' });
-      }
-
-      if (session.status === 'question_open') {
-        closeQuestion(io, session.id, { autoAdvance: false });
       }
 
       const questions = getQuizQuestions(session.quiz_id);
@@ -574,7 +570,7 @@ io.on('connection', (socket) => {
       }
 
       if (!session.question_deadline || submittedAt > session.question_deadline) {
-        closeQuestion(io, session.id);
+        advanceAfterQuestion(io, session.id);
         return callback({
           ok: false,
           accepted: false,
@@ -607,13 +603,7 @@ io.on('connection', (socket) => {
       }
 
       const isCorrect = selectedOption === currentQ.correct_option;
-      const pointsAwarded = calculateScore({
-        isCorrect,
-        submittedAt,
-        questionStartedAt: session.question_started_at,
-        questionDeadline: session.question_deadline,
-        durationSeconds: currentQ.duration_seconds,
-      });
+      const pointsAwarded = calculateScore({ isCorrect });
       const responseTimeMs = Math.max(0, submittedAt - (session.question_started_at || submittedAt));
 
       const saveTx = db.transaction(() => {
@@ -654,15 +644,33 @@ io.on('connection', (socket) => {
         totalPlayers,
       });
 
-      // Do NOT reveal isCorrect or pointsAwarded until question closes
-      return callback({
+      const connectedCount = db
+        .prepare('SELECT COUNT(*) AS count FROM game_players WHERE session_id = ? AND connected = 1')
+        .get(session.id).count;
+      const answeredConnectedCount = db
+        .prepare(
+          `SELECT COUNT(*) AS count
+           FROM answers a
+           JOIN game_players gp ON gp.id = a.player_id
+           WHERE a.session_id = ? AND a.question_id = ? AND gp.connected = 1`
+        )
+        .get(session.id, currentQ.id).count;
+
+      // Acknowledge answer first (never reveal correctness between questions)
+      callback({
         ok: true,
         accepted: true,
         selectedOption,
         submittedAt,
         serverTime: Date.now(),
-        message: 'Answer locked in! Waiting for timer to finish...',
+        message: 'Answer submitted! Waiting for other players...',
       });
+
+      // As soon as all connected players have answered, move immediately to the next question or final results
+      if (connectedCount > 0 && answeredConnectedCount >= connectedCount) {
+        advanceAfterQuestion(io, session.id);
+      }
+      return;
     } catch (err) {
       if (String(err?.message || '').includes('UNIQUE')) {
         return callback({
